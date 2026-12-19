@@ -77,6 +77,151 @@ using namespace platform::windows;
 namespace {
 using lume::text::Utf8;
 using lume::text::Wide;
+constexpr wchar_t AiUsageHostClass[] = L"AIUsageWidgetHost";
+constexpr UINT AiUsageRefreshMessage = WM_APP + 1;
+std::filesystem::path AiUsageLocalAppData() {
+    PWSTR folder = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &folder)) || !folder) return {};
+    std::filesystem::path result(folder);
+    CoTaskMemFree(folder);
+    return result;
+}
+std::filesystem::path AiUsageExePath() {
+    const auto base = AiUsageLocalAppData();
+    return base.empty() ? std::filesystem::path{} : base / L"Programs" / L"AIUsageWidget" / L"ai-usage-widget.exe";
+}
+std::filesystem::path AiUsageConfigDir() {
+    const auto base = AiUsageLocalAppData();
+    return base.empty() ? std::filesystem::path{} : base / L"AIUsageWidget";
+}
+std::string MapAiUsageMaterialToUi(const std::string& raw) {
+    if (raw == "FrostedGlass" || raw == "frosted-glass") return "frosted-glass";
+    if (raw == "Acrylic" || raw == "acrylic") return "acrylic";
+    if (raw == "NoMaterial" || raw == "none") return "none";
+    if (raw == "Solid" || raw == "solid") return "solid";
+    return "liquid-glass";
+}
+bool WriteAiUsageCommand(const nlohmann::json& payload) {
+    const auto dir = AiUsageConfigDir();
+    if (dir.empty()) return false;
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    const auto temp = dir / L"command.json.tmp";
+    const auto target = dir / L"command.json";
+    {
+        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        if (!out) return false;
+        const auto text = payload.dump();
+        out.write(text.data(), static_cast<std::streamsize>(text.size()));
+        if (!out.good()) return false;
+    }
+    return MoveFileExW(temp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING) != FALSE;
+}
+HWND FindAiUsageHost() { return FindWindowW(AiUsageHostClass, nullptr); }
+bool LaunchAiUsageExe(HWND owner, const std::filesystem::path& exe) {
+    const auto dir = exe.parent_path();
+    const auto result = ShellExecuteW(owner, L"open", exe.c_str(), nullptr, dir.c_str(), SW_SHOWNORMAL);
+    return reinterpret_cast<INT_PTR>(result) > 32;
+}
+std::wstring BuildAiUsageState(const std::string& error = {}) {
+    std::error_code ec;
+    const auto exe = AiUsageExePath();
+    const bool installed = !exe.empty() && std::filesystem::exists(exe, ec);
+    const bool running = FindAiUsageHost() != nullptr;
+    std::string material = "liquid-glass";
+    int instances = running ? 1 : 0;
+    const auto cfgPath = AiUsageConfigDir() / L"config.json";
+    if (!cfgPath.empty() && std::filesystem::exists(cfgPath, ec)) {
+        std::ifstream in(cfgPath, std::ios::binary);
+        if (in) {
+            const auto cfg = nlohmann::json::parse(in, nullptr, false);
+            if (cfg.is_object()) {
+                if (cfg.contains("instances") && cfg["instances"].is_array()) {
+                    const auto count = cfg["instances"].size();
+                    instances = static_cast<int>(count > 64 ? 64 : count);
+                    if (!cfg["instances"].empty() && cfg["instances"][0].is_object() &&
+                        cfg["instances"][0].contains("material") && cfg["instances"][0]["material"].is_string()) {
+                        material = MapAiUsageMaterialToUi(cfg["instances"][0]["material"].get<std::string>());
+                    }
+                } else if (cfg.contains("material") && cfg["material"].is_string()) {
+                    material = MapAiUsageMaterialToUi(cfg["material"].get<std::string>());
+                }
+            }
+        }
+    }
+    const nlohmann::json state{
+        {"version", 1},
+        {"type", "ai-usage-state"},
+        {"installed", installed},
+        {"running", running},
+        {"material", material},
+        {"instances", instances},
+        {"error", error},
+    };
+    return Wide(state.dump());
+}
+std::optional<std::wstring> HandleAiUsageCommand(std::wstring_view message, HWND owner) {
+    const auto doc = nlohmann::json::parse(Utf8(std::wstring(message)), nullptr, false);
+    if (!doc.is_object() || doc.value("version", 0) != 1 || doc.value("scope", std::string{}) != "ai-usage") {
+        return std::nullopt;
+    }
+    const auto action = doc.value("action", std::string{});
+    if (action == "snapshot") return BuildAiUsageState();
+    std::error_code ec;
+    const auto exe = AiUsageExePath();
+    const bool installed = !exe.empty() && std::filesystem::exists(exe, ec);
+    if (action == "setEnabled") {
+        const bool enable = doc.value("value", false);
+        if (enable) {
+            if (!installed) return BuildAiUsageState("not-installed");
+            if (!FindAiUsageHost()) {
+                if (!LaunchAiUsageExe(owner, exe)) return BuildAiUsageState("launch-failed");
+                for (int i = 0; i < 20 && !FindAiUsageHost(); ++i) Sleep(20);
+            }
+        } else if (HWND host = FindAiUsageHost()) {
+            WriteAiUsageCommand({{"action", "exit"}});
+            PostMessageW(host, AiUsageRefreshMessage, 0, 0);
+            for (int i = 0; i < 18 && FindAiUsageHost(); ++i) Sleep(20);
+        }
+        return BuildAiUsageState();
+    }
+    if (action == "spawn") {
+        if (!installed) return BuildAiUsageState("not-installed");
+        const auto size = doc.value("size", std::string{"standard"});
+        if (!WriteAiUsageCommand({{"action", "spawn"}, {"size", size}})) return BuildAiUsageState("write-failed");
+        if (HWND host = FindAiUsageHost()) {
+            PostMessageW(host, AiUsageRefreshMessage, 0, 0);
+            Sleep(60);
+        } else {
+            if (!LaunchAiUsageExe(owner, exe)) return BuildAiUsageState("launch-failed");
+            for (int i = 0; i < 20 && !FindAiUsageHost(); ++i) Sleep(20);
+        }
+        return BuildAiUsageState();
+    }
+    if (action == "setMaterial") {
+        if (!installed) return BuildAiUsageState("not-installed");
+        const auto material = doc.value("value", std::string{"liquid-glass"});
+        if (!WriteAiUsageCommand({{"action", "material"}, {"material", material}})) return BuildAiUsageState("write-failed");
+        if (HWND host = FindAiUsageHost()) {
+            PostMessageW(host, AiUsageRefreshMessage, 0, 0);
+            Sleep(60);
+        } else {
+            if (!LaunchAiUsageExe(owner, exe)) return BuildAiUsageState("launch-failed");
+            for (int i = 0; i < 20 && !FindAiUsageHost(); ++i) Sleep(20);
+        }
+        return BuildAiUsageState();
+    }
+    if (action == "syncGlass") {
+        if (!installed) return BuildAiUsageState("not-installed");
+        if (!WriteAiUsageCommand({{"action", "sync_lume_glass"}})) return BuildAiUsageState("write-failed");
+        if (HWND host = FindAiUsageHost()) {
+            PostMessageW(host, AiUsageRefreshMessage, 0, 0);
+            Sleep(40);
+        }
+        return BuildAiUsageState();
+    }
+    return BuildAiUsageState("invalid");
+}
 TaskbarPaths TaskbarConfiguration(const DesktopApplicationOptions& options) {
     auto paths=options.taskbarPaths;
     if(options.verification)paths.allowSystemEffects=false;
@@ -636,6 +781,9 @@ struct DesktopApplication::State {
             }
             else if(const auto reply=musicDesktop.HandleMessage(std::wstring(message))) {
                 if(!reply->empty())Post(*reply);
+            }
+            else if(const auto aiReply=HandleAiUsageCommand(message,window.Handle())) {
+                if(!aiReply->empty())Post(*aiReply);
             }
             else if(BuiltInMusicEnabled())HandleBuiltInMusicMessage(message);
         });
@@ -1311,6 +1459,7 @@ struct DesktopApplication::State {
         Post(account.State());
         Post(account.WallpaperState());
         Post(musicDesktop.State());
+        Post(BuildAiUsageState());
         if(options.notesVisible)Post(notes.State());
         if(BuiltInMusicEnabled()) {
             Post(musicBackground.State());

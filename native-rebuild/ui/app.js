@@ -63,6 +63,7 @@ import {mountWallpaperImages} from "./wallpaper-images.js";
 import {createWallpaperPreloader} from './wallpaper-preloader.js';
 import { mountWallpaperDrop } from "./wallpaper-drop.js";
 import {createMusicDesktop,musicDesktopPage,syncMusicDesktopSettings} from './music-desktop.js';
+import {createAiUsage,aiUsagePage,syncAiUsageSettings} from './ai-usage.js';
 import { createWallpaperScrollMemory } from "./wallpaper-navigation.js";
 import { mountApplicationSettings } from "./application-settings.js";
 import { createNoticeController } from "./notice.js";
@@ -93,6 +94,7 @@ const diagnostics = {
 };
 let state = initialState(),
   musicDesktopState = {enabled:false,pending:false},
+  aiUsageState = {installed:true,enabled:false,running:false,material:'liquid-glass',instances:0,error:'',pending:false},
   unavailableTitle = "",
   tab = "settings",
   activeDropZone = "",
@@ -148,10 +150,24 @@ const musicDesktopController=createMusicDesktop({
   },
   onError:()=>showNotice(t('桌面音乐组件操作失败，请重试','Could not update the desktop music widget.')),
 });
+const aiUsageController=createAiUsage({
+  send:(action,fields)=>bridge.aiUsage(action,fields),
+  onChange:value=>{
+    aiUsageState=value;
+    syncMusicDesktopControls(content,value,'aiUsage-toggle');
+    syncAiUsageSettings(content,value);
+  },
+  onError:code=>showNotice(code==='not-installed'
+    ? t('未找到 ai-usage-widget.exe，请先部署到 %LOCALAPPDATA%\\Programs\\AIUsageWidget\\','ai-usage-widget.exe not found in %LOCALAPPDATA%\\Programs\\AIUsageWidget\\.')
+    : t('AI 用量组件操作失败，请重试','Could not update the AI Usage widget.')),
+});
 const unmountOrganizerTitleEditor=mountOrganizerTitleEditor(content,{getState:()=>state,
   save:(collectionId,title)=>request('organizer','rename',collectionId,title)});
 const unmountSelect=mountSettingsSelect(content,(id,value)=>id==='music-desktop-material'
-  ? musicDesktopController.setMaterial(value) : componentCommands.select(id,value));
+  ? musicDesktopController.setMaterial(value)
+  : id==='ai-usage-material'
+    ? aiUsageController.setMaterial(value)
+    : componentCommands.select(id,value));
 const unmountChoice=mountSettingsChoice(content);
 const radialShortcut=mountRadialShortcut(content,{
   getState:()=>state,onShortcut:code=>request('radial','shortcut',code),
@@ -255,6 +271,12 @@ function openMusicDesktopSettings() {
   else dispatch({type:'navigate',view:'musicDesktop'});
   if(!musicDesktopState.pending)musicDesktopController.load();
 }
+function openAiUsageSettings() {
+  tab='settings';
+  if(state.view==='aiUsage')render();
+  else dispatch({type:'navigate',view:'aiUsage'});
+  if(!aiUsageState.pending)aiUsageController.load();
+}
 function dispatch(event) {
   if (event.type==="wallpaper-filter" || event.type==="wallpaper-page") wallpaperScroll.reset();
   const previousState=state;
@@ -282,6 +304,10 @@ function dispatch(event) {
   }
   if(event.type==='host' && event.message.type==='music-desktop-state') {
     musicDesktopController.receive(event.message);
+    return;
+  }
+  if(event.type==='host' && event.message.type==='ai-usage-state') {
+    aiUsageController.receive(event.message);
     return;
   }
   if (event.type === "host" && event.message.type === "resource-snapshot") {
@@ -385,7 +411,7 @@ function render() {
       content.innerHTML = catalog(state, false);
       break;
     case "widgets":
-      content.innerHTML = catalog({...state,musicDesktop:musicDesktopState}, true);
+      content.innerHTML = catalog({...state,musicDesktop:musicDesktopState,aiUsage:aiUsageState}, true);
       break;
     case "dynamicIsland":
       content.innerHTML = componentSettings.render(state.view,{...state,...islandTools.getState()},tab);
@@ -393,12 +419,15 @@ function render() {
     case "musicDesktop":
       content.innerHTML = musicDesktopPage(musicDesktopState,tab);
       break;
+    case "aiUsage":
+      content.innerHTML = aiUsagePage(aiUsageState,tab);
+      break;
     case "wallpaperLocal":
     case "wallpaperOfficial":
       content.innerHTML = library(state);
       break;
     case "search":
-      content.innerHTML = search({...state,musicDesktop:musicDesktopState});
+      content.innerHTML = search({...state,musicDesktop:musicDesktopState,aiUsage:aiUsageState});
       break;
     case "wallpaperDetail":
       content.innerHTML = wallpaperDetail(state);
@@ -702,6 +731,7 @@ content.addEventListener("click", (event) => {
   else if (button.dataset.open) {
     const id = button.dataset.open;
     if(id==="music")openMusicDesktopSettings();
+    else if(id==="aiUsage")openAiUsageSettings();
     else if(id==="notes"){if(!bridge.notes("openWindow"))showNotice(t("便签暂不可用","Notes are unavailable"));}
     else if (["widgets", "clock", "calendar", "performance", "pomodoro", "countdown", "moments", "spectrum", "almanac", "todayTodo", "weather","organizer","icons","taskbar","minimize","radial","dock","dynamicIsland"].includes(id)) {
       if(id==="dynamicIsland")tab="home";
@@ -760,6 +790,12 @@ content.addEventListener("click", (event) => {
   } else if (componentCommands.action(button.dataset.action)) return;
   else if (button.dataset.action === "music-toggle" || button.dataset.musicAction === "desktop-enabled")
     musicDesktopController.setEnabled(!musicDesktopState.enabled);
+  else if (button.dataset.action === "aiUsage-toggle" || button.dataset.aiUsageAction === "toggle")
+    aiUsageController.setEnabled(!aiUsageState.running);
+  else if (button.dataset.aiUsageAction === "sync-glass")
+    aiUsageController.syncGlass();
+  else if (button.dataset.aiUsageSpawn)
+    aiUsageController.spawn(button.dataset.aiUsageSpawn);
   else if (button.dataset.action === "clear") {
     const input = button.closest("form").querySelector("input");
     input.value = "";
@@ -1004,6 +1040,7 @@ window.addEventListener("beforeunload", () => {
   unmountWallpaperImages();
   unmountWallpaperDrop();
   musicDesktopController.dispose();
+  aiUsageController.dispose();
   unmountSelect();
   unmountOrganizerTitleEditor();
   unmountChoice();

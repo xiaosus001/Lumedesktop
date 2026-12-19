@@ -16,6 +16,7 @@ import {validMusicFontAssetCommand,validMusicFontAssetMessage} from './music-fon
 import {validMusicOnlineCommand,validMusicOnlineMessage} from './music-online.js';
 import {validMusicLibraryCommand,validMusicLibraryMessage} from './music-library.js';
 import {validMusicDesktopCommand,validMusicDesktopMessage} from './music-desktop.js';
+import {validAiUsageCommand,validAiUsageMessage} from './ai-usage.js';
 import {validNotesCommand,validNotesMessage} from './notes.js';
 import {validRadialShortcut,validRadialState} from './radial.js';
 import {validDockState,validDockSummonMode,validDockSummonShortcut} from './dock.js';
@@ -381,6 +382,7 @@ export function validHostMessage(m) {
   if (m.type === "music-online-state") return validMusicOnlineMessage(m);
   if (m.type === "music-library-state") return validMusicLibraryMessage(m);
   if (m.type === "music-desktop-state") return validMusicDesktopMessage(m);
+  if (m.type === "ai-usage-state") return validAiUsageMessage(m);
   if (m.type === "notes-state") return validNotesMessage(m);
   if (m.type === "music-fonts-state") return validMusicFontMessage(m);
   if (m.type === "music-font-assets-state") return validMusicFontAssetMessage(m);
@@ -635,6 +637,9 @@ export function createBridge(webview = globalThis.window?.chrome?.webview) {
     },
     musicDesktop(action, fields = {}) {
       return postScoped('music-desktop',action,fields,validMusicDesktopCommand);
+    },
+    aiUsage(action, fields = {}) {
+      return postScoped('ai-usage',action,fields,validAiUsageCommand);
     },
     notes(action, fields = {}) {
       return postScoped('notes',action,fields,validNotesCommand);

@@ -111,6 +111,7 @@ const views = [
   "search",
   "wallpaperDetail",
   "musicDesktop",
+  "aiUsage",
   "applicationSettings",
   "unavailable",
 ];
