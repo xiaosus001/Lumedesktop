@@ -1,0 +1,102 @@
+name: Build Custom Lume (Win x64)
+
+on:
+  push:
+    branches:
+      - custom-ai-launchpad
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSVC x64 Developer Environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Configure CMake (windows-release)
+        shell: cmd
+        working-directory: native-rebuild
+        run: |
+          chcp 65001
+          cmake --preset windows-release
+
+      - name: Build LumeShell, LumeLauncher, and Launchpad tests
+        shell: cmd
+        working-directory: native-rebuild
+        run: |
+          chcp 65001
+          cmake --build --preset windows-release --target LumeShell LumeLauncher lume-dock-model-test lume-dock-window-test lume-launchpad-collection-test
+
+      - name: Verify AI Usage UI modules
+        shell: pwsh
+        working-directory: native-rebuild/ui
+        run: |
+          node --input-type=module -e "
+          import assert from 'node:assert/strict';
+          import { widgets, localizedItem } from './catalog.js';
+          import { createBridge } from './bridge.js';
+          import { initialState, reduce } from './state.js';
+          import { aiUsagePage, validAiUsageCommand, validAiUsageMessage } from './ai-usage.js';
+
+          const entry = widgets.find(w => w.id === 'aiUsage');
+          assert.ok(entry, 'aiUsage exists in widgets');
+          assert.equal(localizedItem(entry).title, 'AI 用量');
+
+          const st = reduce(initialState(), { type: 'navigate', view: 'aiUsage' });
+          assert.equal(st.view, 'aiUsage');
+
+          assert.ok(validAiUsageCommand('snapshot', {}));
+          assert.ok(validAiUsageCommand('spawn', { size: 'slim' }));
+          assert.ok(!validAiUsageCommand('spawn', { size: 'invalid' }));
+          assert.ok(validAiUsageMessage({
+            version: 1, type: 'ai-usage-state', installed: true, running: true,
+            material: 'liquid-glass', instances: 2, error: ''
+          }));
+
+          const posted = [];
+          const bridge = createBridge({ postMessage: m => posted.push(m), addEventListener() {}, removeEventListener() {} });
+          assert.equal(bridge.aiUsage('spawn', { size: 'slim' }), true);
+          assert.equal(posted[0].scope, 'ai-usage');
+          assert.equal(posted[0].size, 'slim');
+
+          const html = aiUsagePage({ installed: true, running: true, material: 'liquid-glass', instances: 2, error: '', pending: false }, 'settings');
+          assert.ok(html.includes('data-ai-usage-spawn=\"slim\"'));
+          console.log('AI Usage UI module checks passed!');
+          "
+          node --test tests/component-defaults.test.js
+
+      - name: Run Dock & Launchpad unit tests
+        shell: cmd
+        working-directory: native-rebuild
+        run: |
+          chcp 65001
+          ctest --preset windows-release -R "^(lume-dock-model-test|lume-dock-window-test|lume-launchpad-collection-test)$" --output-on-failure
+
+      - name: Stage release bundle
+        shell: pwsh
+        run: |
+          $src = "build-artifacts/native-rebuild/release"
+          $dst = "dist/LumeCustom-win-x64"
+          New-Item -ItemType Directory -Force -Path $dst | Out-Null
+          foreach ($f in @("LumeShell.exe", "LumeLauncher.exe", "LumeGlass.dll", "WebView2Loader.dll")) {
+            $p = Join-Path $src $f
+            if (Test-Path $p) { Copy-Item $p $dst -Force }
+          }
+          if (Test-Path (Join-Path $src "ui")) {
+            Copy-Item (Join-Path $src "ui") (Join-Path $dst "ui") -Recurse -Force
+          }
+          Get-ChildItem $dst -Recurse | Measure-Object | ForEach-Object { Write-Host "Staged files:" $_.Count }
+
+      - name: Upload LumeCustom artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LumeCustom-win-x64
+          path: dist/LumeCustom-win-x64
+          retention-days: 14
