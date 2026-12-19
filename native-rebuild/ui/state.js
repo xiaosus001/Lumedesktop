@@ -112,6 +112,7 @@ const views = [
   "wallpaperDetail",
   "musicDesktop",
   "aiUsage",
+  "powerSankey",
   "applicationSettings",
   "unavailable",
 ];

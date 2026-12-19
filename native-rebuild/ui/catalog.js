@@ -75,6 +75,11 @@ export const widgets = [
     description: "在桌面查看 5h/7d 额度、模型上下文与缓存命中，支持底部窄条与多开。",
   },
   {
+    id: "powerSankey",
+    title: "功率流",
+    description: "在桌面以液态玻璃桑基图实时查看电源、电池、芯片与内屏功耗分配。",
+  },
+  {
     id: "music",
     title: "桌面音乐",
     description: "在桌面显示 Windows 正在播放的媒体，支持播放、暂停与切歌。",
@@ -116,6 +121,7 @@ const englishItems = {
   almanac: ["Almanac", "Display the lunar calendar and daily auspicious and inauspicious activities."],
   performance: ["Performance", "View CPU, GPU, memory and network status on your desktop."],
   aiUsage: ["AI Usage", "View 5h/7d quota, active model context, and cache hit on your desktop."],
+  powerSankey: ["PowerSankey", "Live liquid-glass Sankey diagram of adapter, battery, chip, and display power."],
   music: ["Desktop music", "Show media playing in Windows and control playback from the desktop."],
   pomodoro: ["Tomato timer", "Time your work with focus sessions, short breaks and long breaks."],
   moments: ["Moments", "Put your own photos and videos on the desktop; several take turns."],

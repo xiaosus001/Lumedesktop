@@ -64,6 +64,7 @@ import {createWallpaperPreloader} from './wallpaper-preloader.js';
 import { mountWallpaperDrop } from "./wallpaper-drop.js";
 import {createMusicDesktop,musicDesktopPage,syncMusicDesktopSettings} from './music-desktop.js';
 import {createAiUsage,aiUsagePage,syncAiUsageSettings} from './ai-usage.js';
+import {createPowerSankey,powerSankeyPage,syncPowerSankeySettings} from './power-sankey.js';
 import { createWallpaperScrollMemory } from "./wallpaper-navigation.js";
 import { mountApplicationSettings } from "./application-settings.js";
 import { createNoticeController } from "./notice.js";
@@ -95,6 +96,7 @@ const diagnostics = {
 let state = initialState(),
   musicDesktopState = {enabled:false,pending:false},
   aiUsageState = {installed:true,enabled:false,running:false,material:'liquid-glass',instances:0,error:'',pending:false},
+  powerSankeyState = {installed:true,enabled:false,running:false,material:'liquid-glass',scale:'1.05',demo:'live',error:'',pending:false},
   unavailableTitle = "",
   tab = "settings",
   activeDropZone = "",
@@ -162,13 +164,30 @@ const aiUsageController=createAiUsage({
     ? t('未找到 ai-usage-widget.exe，请先部署到 %LOCALAPPDATA%\\Programs\\AIUsageWidget\\','ai-usage-widget.exe not found in %LOCALAPPDATA%\\Programs\\AIUsageWidget\\.')
     : t('AI 用量组件操作失败，请重试','Could not update the AI Usage widget.')),
 });
+const powerSankeyController=createPowerSankey({
+  send:(action,fields)=>bridge.powerSankey(action,fields),
+  onChange:value=>{
+    powerSankeyState=value;
+    syncMusicDesktopControls(content,value,'powerSankey-toggle');
+    syncPowerSankeySettings(content,value);
+  },
+  onError:code=>showNotice(code==='not-installed'
+    ? t('未找到 power-sankey-widget.exe，请先部署到 %LOCALAPPDATA%\\Programs\\PowerSankeyWidget\\','power-sankey-widget.exe not found in %LOCALAPPDATA%\\Programs\\PowerSankeyWidget\\.')
+    : t('功率流组件操作失败，请重试','Could not update the PowerSankey widget.')),
+});
 const unmountOrganizerTitleEditor=mountOrganizerTitleEditor(content,{getState:()=>state,
   save:(collectionId,title)=>request('organizer','rename',collectionId,title)});
 const unmountSelect=mountSettingsSelect(content,(id,value)=>id==='music-desktop-material'
   ? musicDesktopController.setMaterial(value)
   : id==='ai-usage-material'
     ? aiUsageController.setMaterial(value)
-    : componentCommands.select(id,value));
+    : id==='power-sankey-material'
+      ? powerSankeyController.setMaterial(value)
+      : id==='power-sankey-scale'
+        ? powerSankeyController.setScale(value)
+        : id==='power-sankey-demo'
+          ? powerSankeyController.setDemo(value)
+          : componentCommands.select(id,value));
 const unmountChoice=mountSettingsChoice(content);
 const radialShortcut=mountRadialShortcut(content,{
   getState:()=>state,onShortcut:code=>request('radial','shortcut',code),
@@ -278,6 +297,12 @@ function openAiUsageSettings() {
   else dispatch({type:'navigate',view:'aiUsage'});
   if(!aiUsageState.pending)aiUsageController.load();
 }
+function openPowerSankeySettings() {
+  tab='settings';
+  if(state.view==='powerSankey')render();
+  else dispatch({type:'navigate',view:'powerSankey'});
+  if(!powerSankeyState.pending)powerSankeyController.load();
+}
 function dispatch(event) {
   if (event.type==="wallpaper-filter" || event.type==="wallpaper-page") wallpaperScroll.reset();
   const previousState=state;
@@ -309,6 +334,10 @@ function dispatch(event) {
   }
   if(event.type==='host' && event.message.type==='ai-usage-state') {
     aiUsageController.receive(event.message);
+    return;
+  }
+  if(event.type==='host' && event.message.type==='power-sankey-state') {
+    powerSankeyController.receive(event.message);
     return;
   }
   if (event.type === "host" && event.message.type === "resource-snapshot") {
@@ -412,7 +441,7 @@ function render() {
       content.innerHTML = catalog(state, false);
       break;
     case "widgets":
-      content.innerHTML = catalog({...state,musicDesktop:musicDesktopState,aiUsage:aiUsageState}, true);
+      content.innerHTML = catalog({...state,musicDesktop:musicDesktopState,aiUsage:aiUsageState,powerSankey:powerSankeyState}, true);
       break;
     case "dynamicIsland":
       content.innerHTML = componentSettings.render(state.view,{...state,...islandTools.getState()},tab);
@@ -423,12 +452,15 @@ function render() {
     case "aiUsage":
       content.innerHTML = aiUsagePage(aiUsageState,tab);
       break;
+    case "powerSankey":
+      content.innerHTML = powerSankeyPage(powerSankeyState,tab);
+      break;
     case "wallpaperLocal":
     case "wallpaperOfficial":
       content.innerHTML = library(state);
       break;
     case "search":
-      content.innerHTML = search({...state,musicDesktop:musicDesktopState,aiUsage:aiUsageState});
+      content.innerHTML = search({...state,musicDesktop:musicDesktopState,aiUsage:aiUsageState,powerSankey:powerSankeyState});
       break;
     case "wallpaperDetail":
       content.innerHTML = wallpaperDetail(state);
@@ -733,6 +765,7 @@ content.addEventListener("click", (event) => {
     const id = button.dataset.open;
     if(id==="music")openMusicDesktopSettings();
     else if(id==="aiUsage")openAiUsageSettings();
+    else if(id==="powerSankey")openPowerSankeySettings();
     else if(id==="notes"){if(!bridge.notes("openWindow"))showNotice(t("便签暂不可用","Notes are unavailable"));}
     else if (["widgets", "clock", "calendar", "performance", "pomodoro", "countdown", "moments", "spectrum", "almanac", "todayTodo", "weather","organizer","icons","taskbar","minimize","radial","dock","dynamicIsland"].includes(id)) {
       if(id==="dynamicIsland")tab="home";
@@ -799,6 +832,10 @@ content.addEventListener("click", (event) => {
     aiUsageController.syncGlass();
   else if (button.dataset.aiUsageSpawn)
     aiUsageController.spawn(button.dataset.aiUsageSpawn);
+  else if (button.dataset.action === "powerSankey-toggle" || button.dataset.powerSankeyAction === "toggle")
+    powerSankeyController.setEnabled(!powerSankeyState.running);
+  else if (button.dataset.powerSankeyAction === "sync-glass")
+    powerSankeyController.syncGlass();
   else if (button.dataset.action === "clear") {
     const input = button.closest("form").querySelector("input");
     input.value = "";
@@ -1044,6 +1081,7 @@ window.addEventListener("beforeunload", () => {
   unmountWallpaperDrop();
   musicDesktopController.dispose();
   aiUsageController.dispose();
+  powerSankeyController.dispose();
   unmountSelect();
   unmountOrganizerTitleEditor();
   unmountChoice();

@@ -222,6 +222,145 @@ std::optional<std::wstring> HandleAiUsageCommand(std::wstring_view message, HWND
     }
     return BuildAiUsageState("invalid");
 }
+constexpr wchar_t PowerSankeyHostClass[] = L"PowerSankeyWidgetHost";
+constexpr UINT PowerSankeyRefreshMessage = WM_APP + 1;
+std::filesystem::path PowerSankeyExePath() {
+    const auto base = AiUsageLocalAppData();
+    return base.empty() ? std::filesystem::path{} : base / L"Programs" / L"PowerSankeyWidget" / L"power-sankey-widget.exe";
+}
+std::filesystem::path PowerSankeyConfigDir() {
+    const auto base = AiUsageLocalAppData();
+    return base.empty() ? std::filesystem::path{} : base / L"PowerSankeyWidget";
+}
+bool WritePowerSankeyCommand(const nlohmann::json& payload) {
+    const auto dir = PowerSankeyConfigDir();
+    if (dir.empty()) return false;
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    const auto temp = dir / L"command.json.tmp";
+    const auto target = dir / L"command.json";
+    {
+        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        if (!out) return false;
+        const auto text = payload.dump();
+        out.write(text.data(), static_cast<std::streamsize>(text.size()));
+        if (!out.good()) return false;
+    }
+    return MoveFileExW(temp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING) != FALSE;
+}
+HWND FindPowerSankeyHost() { return FindWindowW(PowerSankeyHostClass, nullptr); }
+std::wstring BuildPowerSankeyState(const std::string& error = {}) {
+    std::error_code ec;
+    const auto exe = PowerSankeyExePath();
+    const bool installed = !exe.empty() && std::filesystem::exists(exe, ec);
+    const bool running = FindPowerSankeyHost() != nullptr;
+    std::string material = "liquid-glass";
+    std::string scale = "1.05";
+    std::string demo = "live";
+    const auto cfgPath = PowerSankeyConfigDir() / L"config.json";
+    if (!cfgPath.empty() && std::filesystem::exists(cfgPath, ec)) {
+        std::ifstream in(cfgPath, std::ios::binary);
+        if (in) {
+            const auto cfg = nlohmann::json::parse(in, nullptr, false);
+            if (cfg.is_object()) {
+                if (cfg.contains("material") && cfg["material"].is_string()) {
+                    material = MapAiUsageMaterialToUi(cfg["material"].get<std::string>());
+                }
+                if (cfg.contains("scale") && cfg["scale"].is_number()) {
+                    const double s = cfg["scale"].get<double>();
+                    if (s <= 0.95) scale = "0.90";
+                    else if (s <= 1.10) scale = "1.05";
+                    else if (s <= 1.22) scale = "1.15";
+                    else scale = "1.30";
+                }
+                if (cfg.contains("demo_key") && cfg["demo_key"].is_string()) {
+                    const auto d = cfg["demo_key"].get<std::string>();
+                    if (!d.empty()) demo = d;
+                }
+            }
+        }
+    }
+    const nlohmann::json state{
+        {"version", 1},
+        {"type", "power-sankey-state"},
+        {"installed", installed},
+        {"running", running},
+        {"material", material},
+        {"scale", scale},
+        {"demo", demo},
+        {"error", error},
+    };
+    return Wide(state.dump());
+}
+std::optional<std::wstring> HandlePowerSankeyCommand(std::wstring_view message, HWND owner) {
+    const auto doc = nlohmann::json::parse(Utf8(std::wstring(message)), nullptr, false);
+    if (!doc.is_object() || doc.value("version", 0) != 1 || doc.value("scope", std::string{}) != "power-sankey") {
+        return std::nullopt;
+    }
+    const auto action = doc.value("action", std::string{});
+    if (action == "snapshot") return BuildPowerSankeyState();
+    std::error_code ec;
+    const auto exe = PowerSankeyExePath();
+    const bool installed = !exe.empty() && std::filesystem::exists(exe, ec);
+    if (action == "setEnabled") {
+        const bool enable = doc.value("value", false);
+        if (enable) {
+            if (!installed) return BuildPowerSankeyState("not-installed");
+            if (!FindPowerSankeyHost()) {
+                if (!LaunchAiUsageExe(owner, exe)) return BuildPowerSankeyState("launch-failed");
+                for (int i = 0; i < 20 && !FindPowerSankeyHost(); ++i) Sleep(20);
+            }
+        } else if (HWND host = FindPowerSankeyHost()) {
+            WritePowerSankeyCommand({{"action", "exit"}});
+            PostMessageW(host, PowerSankeyRefreshMessage, 0, 0);
+            for (int i = 0; i < 18 && FindPowerSankeyHost(); ++i) Sleep(20);
+        }
+        return BuildPowerSankeyState();
+    }
+    if (action == "setMaterial") {
+        if (!installed) return BuildPowerSankeyState("not-installed");
+        const auto material = doc.value("value", std::string{"liquid-glass"});
+        if (!WritePowerSankeyCommand({{"action", "material"}, {"material", material}})) return BuildPowerSankeyState("write-failed");
+        if (HWND host = FindPowerSankeyHost()) {
+            PostMessageW(host, PowerSankeyRefreshMessage, 0, 0);
+            Sleep(60);
+        } else {
+            if (!LaunchAiUsageExe(owner, exe)) return BuildPowerSankeyState("launch-failed");
+            for (int i = 0; i < 20 && !FindPowerSankeyHost(); ++i) Sleep(20);
+        }
+        return BuildPowerSankeyState();
+    }
+    if (action == "setScale") {
+        if (!installed) return BuildPowerSankeyState("not-installed");
+        const double sc = std::stod(doc.value("value", std::string{"1.05"}));
+        if (!WritePowerSankeyCommand({{"action", "scale"}, {"scale", sc}})) return BuildPowerSankeyState("write-failed");
+        if (HWND host = FindPowerSankeyHost()) {
+            PostMessageW(host, PowerSankeyRefreshMessage, 0, 0);
+            Sleep(60);
+        }
+        return BuildPowerSankeyState();
+    }
+    if (action == "setDemo") {
+        if (!installed) return BuildPowerSankeyState("not-installed");
+        const auto demo = doc.value("value", std::string{"live"});
+        if (!WritePowerSankeyCommand({{"action", "demo"}, {"demo", demo}})) return BuildPowerSankeyState("write-failed");
+        if (HWND host = FindPowerSankeyHost()) {
+            PostMessageW(host, PowerSankeyRefreshMessage, 0, 0);
+            Sleep(60);
+        }
+        return BuildPowerSankeyState();
+    }
+    if (action == "syncGlass") {
+        if (!installed) return BuildPowerSankeyState("not-installed");
+        if (!WritePowerSankeyCommand({{"action", "sync_lume_glass"}})) return BuildPowerSankeyState("write-failed");
+        if (HWND host = FindPowerSankeyHost()) {
+            PostMessageW(host, PowerSankeyRefreshMessage, 0, 0);
+            Sleep(40);
+        }
+        return BuildPowerSankeyState();
+    }
+    return BuildPowerSankeyState("invalid");
+}
 TaskbarPaths TaskbarConfiguration(const DesktopApplicationOptions& options) {
     auto paths=options.taskbarPaths;
     if(options.verification)paths.allowSystemEffects=false;
@@ -784,6 +923,9 @@ struct DesktopApplication::State {
             }
             else if(const auto aiReply=HandleAiUsageCommand(message,window.Handle())) {
                 if(!aiReply->empty())Post(*aiReply);
+            }
+            else if(const auto psReply=HandlePowerSankeyCommand(message,window.Handle())) {
+                if(!psReply->empty())Post(*psReply);
             }
             else if(BuiltInMusicEnabled())HandleBuiltInMusicMessage(message);
         });
