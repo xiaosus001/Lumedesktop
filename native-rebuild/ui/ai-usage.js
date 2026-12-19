@@ -11,7 +11,7 @@ export const aiUsageMaterials=()=>[
 ];
 
 const validMaterials=['liquid-glass','frosted-glass','acrylic','none','solid'];
-const validSizes=['standard','expanded','compact','slim','micro_quota','micro_session'];
+const validSizes=['standard','expanded','compact','slim','micro_quota','micro_session','clock_bar'];
 
 const aiUsageTitle=()=>t('AI 用量','AI Usage');
 const aiUsageDescription=()=>t(
@@ -59,6 +59,7 @@ export function aiUsagePage(controls={pending:false},tab='settings') {
     ['slim',t('底部窄条 · 贴合隐藏 Dock 两侧 (256×46)','Bottom slim bar (256×46)'),t('新建窄条','New slim bar')],
     ['micro_quota',t('迷你胶囊 · 额度 (142×46)','Micro pill · Quota (142×46)'),t('新建额度胶囊','New quota pill')],
     ['micro_session',t('迷你胶囊 · 会话/缓存 (142×46)','Micro pill · Session (142×46)'),t('新建会话胶囊','New session pill')],
+    ['clock_bar',t('右下角时钟窄条 (172×46)','Bottom-right clock bar (172×46)'),t('新建时钟窄条','New clock bar')],
   ].map(([size,label,btn])=>`<div class="setting-row"><label>${h(label)}</label>${actionButton(btn,`data-ai-usage-spawn="${size}"`,disabled)}</div>`).join('');
 
   const spawnGroup=settingsGroup(spawnRows,t('多开小组件（可同时运行多个）','Multi-instance widgets'));
