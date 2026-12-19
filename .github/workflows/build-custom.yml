@@ -72,7 +72,7 @@ jobs:
           assert.ok(html.includes('data-ai-usage-spawn=\"slim\"'));
           console.log('AI Usage UI module checks passed!');
           "
-          node --test tests/component-defaults.test.js
+          node --test tests/component-defaults.test.js tests/dock.test.js
 
       - name: Run headless Dock core tests
         shell: cmd
