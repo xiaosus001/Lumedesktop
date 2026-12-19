@@ -25,7 +25,7 @@ jobs:
         working-directory: native-rebuild
         run: |
           chcp 65001
-          cmake --preset windows-release
+          cmake --preset windows-release -DLUME_MINIMIZE_POWERSHELL=powershell.exe
 
       - name: Build LumeShell, LumeLauncher, and Launchpad tests
         shell: cmd
