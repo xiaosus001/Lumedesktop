@@ -494,7 +494,10 @@ struct LaunchpadWindow::Impl {
         bool maximized = false;
         bool collection = false;
         int cellWidth = 0;
-        bool operator==(const LabelCacheKey&) const = default;
+        bool operator==(const LabelCacheKey& o) const {
+            return dpi == o.dpi && iconScale == o.iconScale && maximized == o.maximized &&
+                   collection == o.collection && cellWidth == o.cellWidth;
+        }
     };
     mutable LabelCacheKey labelCacheKey{};
     mutable std::map<std::string, std::wstring> labelCache;
