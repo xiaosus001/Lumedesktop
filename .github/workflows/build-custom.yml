@@ -25,7 +25,7 @@ jobs:
         working-directory: native-rebuild
         run: |
           chcp 65001
-          cmake --preset windows-release
+          cmake --preset windows-release -DCMAKE_CXX_FLAGS="/D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS"
 
       - name: Build LumeShell, LumeLauncher, and Launchpad tests
         shell: cmd
